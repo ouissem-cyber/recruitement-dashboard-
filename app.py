@@ -1,6 +1,6 @@
 """SDR screening backend for Vercel (also runs locally: python api/index.py).
 Talks to ClickUp live. No database. Data is behind a login (token kept per browser tab).
-Env var needed: CLICKUP_KEY. Login defaults live in this file (keep the repo private).
+Env var needed: CLICKUP_KEY. Also set APP_PASSWORD (and optionally APP_USER) on the host.
 """
 import base64, datetime, hashlib, hmac, json, os, re, sys, threading, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -32,9 +32,9 @@ def read_env_file():
 
 _env = read_env_file()
 KEY = os.environ.get("CLICKUP_KEY") or _env.get("CLICKUP_KEY")
-# Login lives here on purpose (private repo). Settings with the same names override these.
+# Username default is public; the password must be set as APP_PASSWORD on the host (repo is public).
 APP_USER = os.environ.get("APP_USER") or _env.get("APP_USER") or "unscale"
-APP_PASSWORD = os.environ.get("APP_PASSWORD") or _env.get("APP_PASSWORD") or "unscale12@@"
+APP_PASSWORD = os.environ.get("APP_PASSWORD") or _env.get("APP_PASSWORD") or ""  # set in Render, never in the code
 LOGIN_ON = (os.environ.get("OPEN_ACCESS") or _env.get("OPEN_ACCESS") or "no").lower() != "yes"
 TOKEN_HOURS = 12
 _fails = {}  # ip -> recent failed login times
@@ -237,7 +237,7 @@ class handler(BaseHTTPRequestHandler):
         recent = [t for t in _fails.get(ip, []) if now - t < 60]
         if len(recent) >= 5:
             return self._send(429, {"error": "Too many tries. Wait a minute."})
-        ok = hmac.compare_digest(str(body.get("user", "")), APP_USER) and \
+        ok = bool(APP_PASSWORD) and hmac.compare_digest(str(body.get("user", "")), APP_USER) and \
             hmac.compare_digest(str(body.get("password", "")), APP_PASSWORD)
         if not ok:
             _fails[ip] = recent + [now]
