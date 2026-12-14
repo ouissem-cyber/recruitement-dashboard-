@@ -282,7 +282,17 @@
   .tabs{margin:12px 0 0} .tab{padding:6px 14px;font-size:14px} .pane{margin-top:10px}
   .rcol{top:68px;padding:16px;border-radius:18px}
   .acts.v{gap:10px} .acts.v .act{padding:15px 14px 15px 18px;font-size:17px}
-  .nav3{margin-top:14px} .chwide{margin-top:8px;padding:8px}</style>
+  .nav3{margin-top:14px} .chwide{margin-top:8px;padding:8px}
+  #login{position:fixed;inset:0;z-index:999;display:none;align-items:center;justify-content:center;background:radial-gradient(900px 500px at 50% -10%,rgba(232,94,44,.16),transparent 60%),#0a0a0a}
+  #login .box{width:min(380px,92vw);background:#141414;border:1px solid #262626;border-radius:22px;padding:34px 30px 28px;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 60px rgba(232,94,44,.08)}
+  #login .wm{font-size:30px;font-weight:700;letter-spacing:-.02em;color:#f0ece6} #login .wm em{color:#e85e2c;font-style:normal}
+  #login small{display:block;color:#8a8581;margin:4px 0 22px;font-size:13px}
+  #login label{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8a8581;margin:14px 0 6px}
+  #login input{width:100%;box-sizing:border-box;background:#0a0a0a;border:1px solid #262626;border-radius:12px;color:#f0ece6;padding:13px 14px;font:inherit;font-size:16px;outline:0}
+  #login input:focus{border-color:#e85e2c;box-shadow:0 0 0 3px rgba(232,94,44,.18)}
+  #login button{width:100%;margin-top:22px;border:0;border-radius:999px;background:#e85e2c;color:#fff;font:inherit;font-size:16px;font-weight:600;padding:13px;cursor:pointer;box-shadow:0 8px 24px rgba(232,94,44,.35)}
+  #login button:disabled{opacity:.6;cursor:default} #login .lerr{min-height:20px;margin-top:14px;color:#ff6b6b;font-size:14px}
+  .logout{margin-top:10px;background:none;border:1px solid #262626;color:#8a8581;border-radius:999px;padding:6px 14px;font:inherit;font-size:12px;cursor:pointer} .logout:hover{color:#f0ece6;border-color:#e85e2c}</style>
 </head>
 <body>
 <div class="app">
@@ -295,7 +305,7 @@
     <a data-k="Office" onclick="stages('Office')"><b class="ni">O</b>Review Office</a>
     <a data-k="today" onclick="todayPage()"><b class="ni">T</b>Today</a>
   </nav>
-  <div class="sbfoot">SDR pipeline<br>Live from ClickUp</div>
+  <div class="sbfoot">SDR pipeline<br>Live from ClickUp<br><button class="logout" id="logout" style="display:none" onclick="logout()">Log out</button></div>
 </aside>
 <div class="content">
 <header>
@@ -306,6 +316,13 @@
 </div>
 </div>
 <div class="toast" id="toast"></div>
+<div id="login"><form class="box" onsubmit="return doLogin(event)">
+  <div class="wm">Un<em>scale</em></div><small>Recruiting · sign in</small>
+  <label for="lu">Username</label><input id="lu" autocomplete="username" autocapitalize="none" required>
+  <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required>
+  <div class="lerr" id="lerr"></div>
+  <button type="submit" id="lbtn">Sign in</button>
+</form></div>
 
 <script>
 const STAGES={sourced:{label:'Sourcing',sub:'New applicants to review',ico:'01'},interesting:{label:'Interesting',sub:'To call and book',ico:'02'},interview:{label:'Interview candidates',sub:'Interviewed, waiting for the decision',ico:'03'}};
@@ -316,7 +333,21 @@ const STAGEC={sourced:'#338ced',interesting:'#f5a623',interview:'#3ddba8'};
 const S={page:'home',mode:null,stage:null,cards:[],i:0,undo:[],pending:null,busy:false,counts:null,bk:null};
 const $=s=>document.querySelector(s), main=$('#main');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function api(p,o){const r=await fetch(p,o);const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+async function api(p,o){o=o||{};const t=sessionStorage.getItem('tok');if(t)o.headers=Object.assign({},o.headers,{'X-Auth':t});
+  const r=await fetch(p,o);const j=await r.json().catch(()=>({}));
+  if(r.status===401&&!p.startsWith('/api/login')){sessionStorage.removeItem('tok');showLogin()}
+  if(!r.ok)throw new Error(j.error||r.status);return j}
+function showLogin(){$('#login').style.display='flex';$('#lerr').textContent='';$('#lp').value='';setTimeout(()=>$('#lu').focus(),50)}
+async function doLogin(e){e.preventDefault();const b=$('#lbtn');b.disabled=true;b.textContent='Signing in…';
+  try{const r=await api('/api/login',{method:'POST',body:JSON.stringify({user:$('#lu').value.trim(),password:$('#lp').value})});
+    sessionStorage.setItem('tok',r.token);$('#login').style.display='none';$('#logout').style.display='';home()}
+  catch(x){$('#lerr').textContent=x.message;$('#lp').value='';$('#lp').focus()}
+  b.disabled=false;b.textContent='Sign in';return false}
+function logout(){sessionStorage.removeItem('tok');location.reload()}
+async function boot(){let on=false;try{const r=await fetch('/api/session');if(r.ok)on=(await r.json()).login===true}catch(e){}
+  if(!on)return home();
+  $('#logout').style.display='';
+  if(sessionStorage.getItem('tok'))home();else showLogin()}
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',2300)}
 const iso=d=>d.toISOString().slice(0,10);
 const fmtDay=s=>new Date(s+'T12:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
@@ -600,7 +631,7 @@ document.addEventListener('keydown',e=>{
     else if(k==='z')undo();else if(k==='arrowright'||k==='s')skip();else if(k==='arrowleft'||k==='p')prev();
     else if(k==='/'||k==='c'){e.preventDefault();toggleChat(true)}}
 });
-home();
+boot();
 </script>
 </body>
 </html>

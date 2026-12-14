@@ -1,8 +1,8 @@
 """SDR screening backend for Vercel (also runs locally: python api/index.py).
-Talks to ClickUp live. No database. Everything is behind a password.
-Env vars: CLICKUP_KEY, APP_PASSWORD (required), APP_USER (default "unscale").
+Talks to ClickUp live. No database. Data is behind a login (token kept per browser tab).
+Env var needed: CLICKUP_KEY. Login defaults live in this file (keep the repo private).
 """
-import base64, datetime, hmac, json, os, re, sys, threading, time, urllib.parse, urllib.request
+import base64, datetime, hashlib, hmac, json, os, re, sys, threading, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 
@@ -32,9 +32,12 @@ def read_env_file():
 
 _env = read_env_file()
 KEY = os.environ.get("CLICKUP_KEY") or _env.get("CLICKUP_KEY")
+# Login lives here on purpose (private repo). Settings with the same names override these.
 APP_USER = os.environ.get("APP_USER") or _env.get("APP_USER") or "unscale"
-APP_PASSWORD = os.environ.get("APP_PASSWORD") or _env.get("APP_PASSWORD")
-NO_LOGIN = (os.environ.get("OPEN_ACCESS") or _env.get("OPEN_ACCESS") or "yes").lower() != "no"  # no login by default; set OPEN_ACCESS=no to turn the password back on
+APP_PASSWORD = os.environ.get("APP_PASSWORD") or _env.get("APP_PASSWORD") or "unscale123"
+LOGIN_ON = (os.environ.get("OPEN_ACCESS") or _env.get("OPEN_ACCESS") or "no").lower() != "yes"
+TOKEN_HOURS = 12
+_fails = {}  # ip -> recent failed login times
 
 
 def cu(path, method="GET", body=None, tries=3):
@@ -207,31 +210,60 @@ class handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def _secret(self):
+        return hashlib.sha256(("unscale-login:" + (KEY or "") + APP_PASSWORD).encode()).digest()
+
+    def _make_token(self):
+        exp = str(int(time.time()) + TOKEN_HOURS * 3600)
+        sig = hmac.new(self._secret(), exp.encode(), hashlib.sha256).hexdigest()
+        return exp + "." + sig
+
     def _authed(self):
         if not KEY:  # nothing works without the ClickUp key
             return False
-        if NO_LOGIN:
+        if not LOGIN_ON:
             return True
-        if not APP_PASSWORD:
+        exp, _, sig = self.headers.get("X-Auth", "").partition(".")
+        if not exp.isdigit() or int(exp) < time.time():
             return False
-        h = self.headers.get("Authorization", "")
-        if not h.startswith("Basic "):
-            return False
-        try:
-            user, _, pw = base64.b64decode(h[6:]).decode("utf-8").partition(":")
-        except Exception:
-            return False
-        return hmac.compare_digest(user, APP_USER) and hmac.compare_digest(pw, APP_PASSWORD)
+        good = hmac.new(self._secret(), exp.encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(sig, good)
+
+    def _ip(self):
+        return (self.headers.get("X-Forwarded-For", "") or self.client_address[0]).split(",")[0].strip()
+
+    def _login(self, body):
+        ip, now = self._ip(), time.time()
+        recent = [t for t in _fails.get(ip, []) if now - t < 60]
+        if len(recent) >= 5:
+            return self._send(429, {"error": "Too many tries. Wait a minute."})
+        ok = hmac.compare_digest(str(body.get("user", "")), APP_USER) and \
+            hmac.compare_digest(str(body.get("password", "")), APP_PASSWORD)
+        if not ok:
+            _fails[ip] = recent + [now]
+            return self._send(401, {"error": "Wrong username or password"})
+        _fails.pop(ip, None)
+        return self._send(200, {"token": self._make_token()})
 
     def _run(self, method):
-        if not self._authed():
-            msg = b"Sign in" if (APP_PASSWORD and KEY) else b"Server not configured (set CLICKUP_KEY and APP_PASSWORD)"
-            return self._send(401, msg, "text/plain", {"WWW-Authenticate": 'Basic realm="Unscale Recruiting"'})
         u = urllib.parse.urlparse(self.path)
         body = {}
         if method == "POST":
             n = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(n) or b"{}")
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                body = {}
+        if method == "GET" and u.path in ("/", "/index.html"):  # the page holds no data; data needs the login
+            code, obj, ctype = route(method, u.path, {}, {})
+            return self._send(code, obj, ctype)
+        if method == "GET" and u.path == "/api/session":
+            return self._send(200, {"login": LOGIN_ON})
+        if method == "POST" and u.path == "/api/login":
+            return self._login(body)
+        if not self._authed():
+            msg = "Sign in" if KEY else "Server not configured (set CLICKUP_KEY)"
+            return self._send(401, {"error": msg})
         try:
             code, obj, ctype = route(method, u.path, urllib.parse.parse_qs(u.query), body)
             return self._send(code, obj, ctype)
