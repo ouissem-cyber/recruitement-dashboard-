@@ -34,6 +34,7 @@ _env = read_env_file()
 KEY = os.environ.get("CLICKUP_KEY") or _env.get("CLICKUP_KEY")
 APP_USER = os.environ.get("APP_USER") or _env.get("APP_USER") or "unscale"
 APP_PASSWORD = os.environ.get("APP_PASSWORD") or _env.get("APP_PASSWORD")
+NO_LOGIN = (os.environ.get("OPEN_ACCESS") or _env.get("OPEN_ACCESS") or "yes").lower() != "no"  # no login by default; set OPEN_ACCESS=no to turn the password back on
 
 
 def cu(path, method="GET", body=None, tries=3):
@@ -207,7 +208,11 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def _authed(self):
-        if not APP_PASSWORD or not KEY:  # deny by default when not configured
+        if not KEY:  # nothing works without the ClickUp key
+            return False
+        if NO_LOGIN:
+            return True
+        if not APP_PASSWORD:
             return False
         h = self.headers.get("Authorization", "")
         if not h.startswith("Basic "):
