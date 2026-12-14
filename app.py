@@ -81,7 +81,7 @@ def simplify(t):
 
 
 # short memory of the last answers (only lives while the function instance is warm)
-_cache, _lock, TTL = {}, threading.Lock(), 60
+_cache, _lock, TTL, _refreshing = {}, threading.Lock(), 300, set()
 
 
 def get_page(status, page):
@@ -89,11 +89,7 @@ def get_page(status, page):
     return cu(f"/list/{LIST_ID}/task?{q}")["tasks"]
 
 
-def fetch_all(status):
-    with _lock:
-        hit = _cache.get(status)
-    if hit and time.time() - hit[0] < TTL:
-        return hit[1]
+def _load(status):
     out, page, BATCH = [], 0, 6
     with ThreadPoolExecutor(BATCH) as ex:  # fetch several pages at once
         while True:
@@ -106,8 +102,24 @@ def fetch_all(status):
     out = [t for t in out if t["status"]["status"].lower() == status.lower()]  # exact status only
     with _lock:
         _cache[status] = (time.time(), out)
+    _refreshing.discard(status)
     return out
 
+
+def fetch_all(status):
+    with _lock:
+        hit = _cache.get(status)
+    if hit:
+        if time.time() - hit[0] > TTL and status not in _refreshing:  # stale: answer now, refresh behind
+            _refreshing.add(status)
+            threading.Thread(target=_load, args=(status,), daemon=True).start()
+        return hit[1]
+    return _load(status)
+
+
+def warm():
+    with ThreadPoolExecutor(5) as ex:
+        list(ex.map(fetch_all, STAT_LIST))
 
 def count_modes(raw):
     d = {"Remote": 0, "Office": 0}
@@ -158,8 +170,17 @@ def route(method, path, qs, body):
             if body.get("status") not in ALL_STATUSES:
                 return 400, {"error": "status not allowed"}, "application/json"
             cu(f"/task/{body['id']}", "PUT", {"status": body["status"]})  # status only, no comment
-            with _lock:
-                _cache.clear()
+            with _lock:  # keep the saved lists correct now; they refresh in the background
+                moved = None
+                for k in list(_cache):
+                    ts, lst = _cache[k]
+                    keep = [t for t in lst if t["id"] != body["id"]]
+                    if len(keep) != len(lst):
+                        moved = next(t for t in lst if t["id"] == body["id"])
+                    _cache[k] = (0, keep)
+                if moved and body["status"] in _cache:
+                    moved["status"]["status"] = body["status"]
+                    _cache[body["status"]][1].append(moved)
             return 200, {"ok": True}, "application/json"
         if path == "/api/comment":
             text = (body.get("text") or "").strip()
@@ -223,5 +244,6 @@ if __name__ == "__main__":
     from http.server import ThreadingHTTPServer
     port = int(os.environ.get("PORT", 8766))
     host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"  # hosts like Render set PORT
+    threading.Thread(target=warm, daemon=True).start()
     print(f"Running on {host}:{port}")
     ThreadingHTTPServer((host, port), handler).serve_forever()
