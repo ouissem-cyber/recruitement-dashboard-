@@ -34,7 +34,7 @@ _env = read_env_file()
 KEY = os.environ.get("CLICKUP_KEY") or _env.get("CLICKUP_KEY")
 # Login lives here on purpose (private repo). Settings with the same names override these.
 APP_USER = os.environ.get("APP_USER") or _env.get("APP_USER") or "unscale"
-APP_PASSWORD = os.environ.get("APP_PASSWORD") or _env.get("APP_PASSWORD") or "unscale123"
+APP_PASSWORD = os.environ.get("APP_PASSWORD") or _env.get("APP_PASSWORD") or "unscale12@@"
 LOGIN_ON = (os.environ.get("OPEN_ACCESS") or _env.get("OPEN_ACCESS") or "no").lower() != "yes"
 TOKEN_HOURS = 12
 _fails = {}  # ip -> recent failed login times
