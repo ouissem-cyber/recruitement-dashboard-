@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: unscale-recruiting
+    runtime: python
+    plan: free
+    buildCommand: echo no build needed
+    startCommand: python app.py
+    envVars:
+      - key: CLICKUP_KEY
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
